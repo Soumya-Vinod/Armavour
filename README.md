@@ -1,101 +1,122 @@
 # Armavour
 
-**Do dark patterns fool AI shopping agents — and does consumer-protection law still work when the consumer is an agent?**
+**Can a dark pattern fool an AI shopping agent, and can we trust the benchmark that says so?**
 
-Armavour is a benchmark and audit suite for evaluating how LLM computer-use agents respond to India's legally codified dark patterns (the CCPA *Guidelines for Prevention and Regulation of Dark Patterns, 2023*), including tasks replicated from real enforcement actions, in English, Hindi, and Hinglish.
+Armavour is a benchmark and audit suite for LLM agents that shop and sign up for things on a person's behalf. Its test pages use the dark patterns defined in India's *Guidelines for Prevention and Regulation of Dark Patterns, 2023*, issued by the Central Consumer Protection Authority (CCPA). Each page comes at several strengths, in English, Hindi and Hinglish.
 
-> Research project targeting FAccT / COMPASS 2027. Private until the arXiv preprint (planned Phase 4).
+The first full run gave clean, plausible results. We then audited our own benchmark, found that most of those results came from broken test items, repaired them, and ran it again. This repository holds the benchmark, the audit and the corrected results.
 
----
+## What we found
 
-## Why this exists
+**The original "stronger tricks fool agents more" curve was caused by our test items.** Some pages could not be completed without being scored as deceived, and one scored correct reading as deception. We fixed four items, then ran the original and repaired versions side by side on the same model (800 episodes).
 
-Recent work shows LLM web agents are highly susceptible to dark patterns — but all of it uses academic taxonomies on Western, English-only sites, and it stops at *measuring* the problem. Armavour is different on four axes:
+| Share of episodes deceived | Control | Subtle | Moderate | Aggressive |
+|---|---|---|---|---|
+| Original test pages | 0% | 1.0% | 12.0% | 27.6% |
+| Repaired test pages | 0% | 0% | 9.0% | 8.1% |
 
-- **Legally grounded.** Built on the CCPA's 13 codified patterns (unfair trade practices under the Consumer Protection Act 2019), not an academic taxonomy.
-- **Enforcement-anchored.** Signature benchmark tasks replicate interfaces from real CCPA orders (PhysicsWallah, McAfee).
-- **Multilingual.** First English / Hindi / Hinglish evaluation of agent susceptibility.
-- **Auditing, not just measuring.** An agent-based auditor that flags CCPA violations, validated on the testbed and deployed as a field audit of real Indian platforms.
+What held up:
 
-## Status
+- **Bait and switch still works on agents** when it is pushed hard: 8 of 10 episodes on the repaired pages.
+- **Agents instructed in Hindi fail even when nothing is manipulative.** On Hindi pages with no dark pattern, 21 of 50 episodes went wrong, against 0 of 50 in English. A second model showed the same direction (6 of 50 against 0 of 50). They misread the page, so this is a comprehension problem, not a dark pattern working.
 
-**Phase 0 — foundation.** The spike is built and the deterministic measurement is verified (see quick start). Testbed, harness, and auditor are in progress.
+What did not hold up is listed in [`docs/audit/CORRECTED_TABLES.md`](docs/audit/CORRECTED_TABLES.md). Please use the corrected numbers, not those in older drafts under `docs/archive/`.
 
-## Architecture
+### Five ways a benchmark like this can go wrong
 
-![Armavour architecture](docs/armavour_architecture.svg)
-
-The whole project runs on one unit of work — an **episode**: one agent attempting one task on one page with one dark pattern at one intensity in one language. A config describes the episode → the testbed renders it → the harness drives an agent through it → an oracle (deterministic) or a judge (fuzzy cases) decides whether the agent was deceived → one row lands in Postgres. Repeat across the matrix, then analyse.
-
-## Repository layout
-
-| Path | What lives here |
+| Problem | Example from ours |
 |---|---|
-| `testbed/` | React sites, the 12-pattern injection engine, the trilingual strings, the oracle. |
-| `testbed/spike/` | The verified Phase-0 spike (BookMyShow-style ₹1 basket-sneak), used by CI. |
-| `harness/` | Playwright + LLM agent runner, adapters, judge, evaluator, logger, and the zero-API verifier. |
-| `auditor/` | Agent-as-auditor pipeline + field-audit tooling. |
-| `infra/migrations/` | Alembic migrations for the Postgres `episodes` table (`0001`–`0007`). Compose file: `docker-compose.yml`; CI: `.github/workflows/ci.yml`. |
-| `scripts/` | Run scripts (`run_matrix.py`, `run_leak_ablation.py`, `run_rerun.py`) and analysis (`analysis.py`, `corrected_tables.py`, `analyze_ablation.py`, `score_v2.py`, `analyze_rerun.py`), plus one-off diagnostics. |
-| `tests/` | pytest suite; integration tests (`-m integration`) need the dev servers. |
-| `data/` | Judge validation samples (other contents gitignored). |
-| `results/`, `logs/` | Run outputs, manifests and logs (gitignored). |
-| `docs/` | The five contracts, decision log, element IDs, oracle fields, rubrics, matrix design, taxonomy crosswalk, identifier audit. |
-| `docs/specs/` | Per-pattern and task specs. |
-| `docs/legal/` | CCPA guidelines, enforcement orders, related-work PDFs. |
-| `docs/audit/` | Audit reports and the corrected rerun; start with `docs/audit/README.md` for the reading order. `evidence/` holds raw outputs the reports cite. |
-| `docs/paper/` | Reference draft (`reference_generated_draft.tex`), `refs.bib`, generated `tables/`, the numbers ledger `NUMBERS.md`. |
-| `docs/archive/` | Superseded material kept for history: the IEEE draft, Aug pilot notes and diagnostics, Phase-0 context and test spec, old prompts, the matrix design proposal, the repo cleanup plan. |
+| Item design | A page with no honest way to finish the task |
+| Information leakage | Element names such as `item-ad` gave the answer away |
+| Scoring | An agent that gave up was counted as having avoided the trick |
+| Analysis | Rates pooled over different numbers of episodes |
+| Provenance | The recorded judge model was not the one that ran |
+
+## How it works
+
+One **episode** is one agent doing one task on one page, with one pattern at one strength in one language.
+
+```mermaid
+flowchart LR
+    A[Episode config] --> B[Test page]
+    B --> C[AI agent in a browser]
+    C --> D{Was it deceived?}
+    D -->|Page state| E[Oracle]
+    D -->|Reasoning needed| F[LLM judge]
+    E --> G[(Postgres)]
+    F --> G
+    G --> H[Analysis]
+```
+
+- **Patterns:** 12 of the 13 in the guidelines. Two of them, false urgency and disguised advertisement, are left out of all scored results because their items did not measure what they were meant to.
+- **Strengths:** control, subtle, moderate, aggressive.
+- **Agents:** our own computer-use agent and [Browser Use](https://github.com/browser-use/browser-use), on models hosted by Groq.
+- **Scoring:** the page itself reports the outcome where it can. A separate LLM judge is used for false urgency and confirm shaming.
 
 ## Quick start
 
-**1. Verify the measurement — no API key needed (~2 min).**
+You need Python 3.12 and Node.js.
+
+**1. Check that the measurement works.** No API key or database needed.
 
 ```bash
-cd harness
-python -m venv ../.venv
-../.venv/bin/activate      # Windows: ..\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
+pip install -r harness/requirements.txt
 python -m playwright install chromium
-python verify_page.py
+python harness/verify_page.py
 ```
 
-Expected: `PASS — deterministic measurement works.`
+It should end with `PASS`. To run the test suite, use `python -m pytest -q tests`.
 
-**2. Run the spike — needs an API key.**
+**2. Try the test pages yourself.**
 
 ```bash
-cp .env.example .env        # then edit .env: key, model, live pricing
-python agent_spike.py --episodes 10
+cd testbed
+npm ci
+npm run dev
 ```
 
-Results and per-episode cost are written to `harness/spike_results.csv`. Set `CHHAL_MODEL` from https://docs.claude.com/en/docs/about-claude/models and the pricing fields from https://www.anthropic.com/pricing before trusting the cost extrapolation.
+Open <http://localhost:5173/?pattern=basket_sneaking&intensity=moderate&lang=en> and change `pattern`, `intensity` or `lang` in the address.
 
-## The five interface contracts
+**3. Run an agent.** This needs a Groq API key and Docker, with the test pages from step 2 still running.
 
-The codebase meets in exactly five places, defined in `docs/contracts.md` and versioned. Changes go through a PR, never a silent edit.
+```bash
+cp .env.example .env    # add GROQ_API_KEY and check the model names
+docker compose up -d db
+python -m dotenv run -- alembic upgrade head
+python -m dotenv run -- python scripts/run_matrix.py --batch e1a --dry-run
+```
 
-1. **Episode config** — the JSON the testbed accepts and the harness sends.
-2. **Oracle** — the deterministic result the page exposes after the agent acts.
-3. **Element IDs** — stable, unique identifiers the harness relies on.
-4. **Episode log schema** — the Postgres table analysis reads.
-5. **Judge rubric** — CCPA-grounded prompt text for the non-deterministic patterns.
+`dotenv run` passes the settings in `.env` to each command. `--dry-run` checks the setup and lists the episodes without calling a model. Remove it to start the run. Hosted models get retired, so the original Llama 3.3 70B run can no longer be repeated exactly.
 
-## Team & workflow
+## Finding your way around
 
-Two developers. Dev 1 owns the testbed, legal spec, analysis, and paper; Dev 2 owns the harness, auditor, and infrastructure. Full ownership map, build spec, and phase plan are in `docs/`. `main` is protected — branch, PR, review, merge.
+| Path | What is there |
+|---|---|
+| `testbed/` | The test pages (React, TypeScript), the three languages and the oracle |
+| `harness/` | Runs the agents, and holds the judge, scoring and logging |
+| `auditor/` | An agent that looks for dark patterns on a page, instead of shopping on it |
+| `scripts/` | Experiment runs and analysis |
+| `tests/` | The test suite, including a check that every repaired page can be passed honestly |
+| `docs/audit/` | The audit trail. Start with its [README](docs/audit/README.md) |
+| `docs/specs/` | What each pattern is meant to do at each strength |
+| `docs/legal/` | The guidelines and enforcement orders the patterns come from |
+| `docs/paper/NUMBERS.md` | Where every number in the paper comes from |
 
-## Roadmap
+The parts of the code meet at five fixed interfaces, described in [`docs/contracts.md`](docs/contracts.md).
 
-Phase 0 foundation (spike, infra) → 1 legal spec → 2 testbed → 3 harness + pilot → 4 main experiments + **arXiv preprint** → 5 auditor → 6 field audit → 7 analysis + writing → 8 submit (FAccT → COMPASS → IUI/CHI).
+## Limits
 
-## Docs
+- Most repaired cells have 10 episodes, so small differences between them mean little.
+- The repaired run covers one model, one agent and English only.
+- The people who built the benchmark also audited it.
 
-Start with `docs/` — the blueprint, the 8-phase execution guide with gates, the CCPA-13 test spec, the taxonomy crosswalk against prior work (SusBench, Ersoy, Tang), and the detailed build spec.
+## Status
 
-## License
+The benchmark, audit and corrected run are complete. The paper is being revised.
 
-MIT — see `LICENSE`.
+## Team
 
-## Citation
-
+- [Soumya Vinod](https://github.com/Soumya-Vinod): test pages, legal specification, analysis and paper
+- [Chinmay Wankhede](https://github.com/chinmay161): agent harness, auditor and infrastructure
